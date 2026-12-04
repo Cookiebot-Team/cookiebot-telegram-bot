@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiogram.dispatcher.event.bases import SkipHandler
@@ -513,3 +513,108 @@ class TestCaptchaStrings:
     def test_falls_back_to_en_for_unknown_language(self) -> None:
         strings = gg._captcha_strings("xx")  # noqa: SLF001
         assert strings == gg._captcha_strings("en")  # noqa: SLF001
+
+
+# ------------------------------------------------------- admin ban / wrong text
+
+
+def test_wrong_answer_text_is_the_v1_head_text() -> None:
+    assert gg.WRONG_ANSWER_TEXT == "Código incorreto, por favor tente novamente."
+
+
+@pytest.mark.asyncio
+async def test_keyboard_has_localized_ban_button_right_after_approve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    newcomer = _FakeUser(id=2, first_name="Newbie")
+    sent = type("Sent", (), {"message_id": 777})()
+    message = _FakeMessage(new_chat_members=[newcomer], from_user=newcomer, bot=_bot())
+    message.reply = AsyncMock(return_value=sent)
+    monkeypatch.setattr(gg, "context_for", AsyncMock(return_value=_FakeCtx(lang="pt")))
+    monkeypatch.setattr(gg.admins, "is_admin", AsyncMock(return_value=True))
+    monkeypatch.setattr(gg, "_issue_row", AsyncMock())
+
+    await gg.on_join(message)
+
+    markup = message.reply.await_args.kwargs["reply_markup"]
+    flat = [b for row in markup.inline_keyboard for b in row]
+    datas = [b.callback_data for b in flat]
+    approve = next(i for i, d in enumerate(datas) if d.endswith(f":{gg._APPROVE_OPTION}"))  # noqa: SLF001
+    assert datas[approve + 1].endswith(f":{gg._BAN_OPTION}")  # noqa: SLF001
+    assert flat[approve + 1].text == "ADMINS: Banir"
+
+
+def _ban_setup(
+    monkeypatch: pytest.MonkeyPatch, *, is_admin: bool, presser: int, ban: Any
+) -> tuple[Any, Any, Any, Any]:
+    row = {"user_id": 2, "nonce": "abc", "answer": "13", "attempts": 0, "message_id": 55}
+    monkeypatch.setattr(gg, "_fetch_by_message", AsyncMock(return_value=row))
+    delete_row = AsyncMock()
+    monkeypatch.setattr(gg, "_delete_challenge", delete_row)
+    unban = MagicMock()
+    monkeypatch.setattr(gg, "_schedule_unban", unban)
+    monkeypatch.setattr(gg, "context_for", AsyncMock(return_value=_FakeCtx(is_admin=is_admin)))
+    send = AsyncMock()
+    delete_msg = AsyncMock()
+    bot = _bot(ban_chat_member=ban, send_message=send, delete_message=delete_msg)
+    callback = _FakeCallback(
+        data=f"cap:abc:{gg._BAN_OPTION}",  # noqa: SLF001
+        from_user=_FakeUser(id=presser),
+        message=_FakeCallbackMessage(),
+        bot=bot,
+    )
+    return callback, (send, delete_msg, delete_row), unban, bot
+
+
+@pytest.mark.asyncio
+async def test_callback_admin_ban_bans_permanently(monkeypatch: pytest.MonkeyPatch) -> None:
+    ban = AsyncMock()
+    callback, (send, delete_msg, delete_row), unban, _ = _ban_setup(
+        monkeypatch, is_admin=True, presser=999, ban=ban
+    )
+    await gg.on_captcha_callback(callback)
+
+    ban.assert_awaited_once()
+    assert ban.await_args.args[1] == 2
+    unban.assert_not_called()
+    send.assert_awaited_once()
+    body = send.await_args.args[1]
+    assert "group admin ban request" in body
+    delete_msg.assert_awaited_once()
+    assert delete_msg.await_args.args[1] == 55
+    delete_row.assert_awaited_once_with(-100, 2)
+
+
+@pytest.mark.asyncio
+async def test_callback_admin_ban_telegram_error_sends_error_kick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aiogram.exceptions import TelegramBadRequest
+
+    ban = AsyncMock(side_effect=TelegramBadRequest(method=None, message="no rights"))
+    callback, (send, _delete_msg, delete_row), unban, _ = _ban_setup(
+        monkeypatch, is_admin=True, presser=999, ban=ban
+    )
+    await gg.on_captcha_callback(callback)
+
+    unban.assert_not_called()
+    send.assert_awaited_once()
+    assert "Error kicking" in send.await_args.args[1]
+    delete_row.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("is_admin", "presser"), [(False, 999), (False, 2), (True, 2)])
+async def test_callback_ban_by_non_admin_or_newcomer_is_noop(
+    monkeypatch: pytest.MonkeyPatch, is_admin: bool, presser: int
+) -> None:
+    ban = AsyncMock()
+    callback, (send, _delete_msg, delete_row), unban, _ = _ban_setup(
+        monkeypatch, is_admin=is_admin, presser=presser, ban=ban
+    )
+    await gg.on_captcha_callback(callback)
+
+    ban.assert_not_awaited()
+    send.assert_not_awaited()
+    delete_row.assert_not_awaited()
+    unban.assert_not_called()
