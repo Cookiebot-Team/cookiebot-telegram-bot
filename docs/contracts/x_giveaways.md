@@ -100,7 +100,8 @@ English, which is what `locales.get` already does for every flat key.
 | Non-admin caller | `giveaway.permission` | same | ✅ |
 | Empty prize | `giveaway.raffled` | same | ✅ |
 | Count keyboard | five rows, 1..5 | same | ✅ |
-| Announcement | `giveaway.time`, prize truncated to 20 chars — and never actually reached | full prize, announcement reached | ⚠️ D-GA-1 |
+| Announcement | `giveaway.time`, prize truncated to 20 chars — and never actually reached | prize capped at 200 chars (v1 HEAD's cap), announcement reached | ⚠️ D-GA-1 |
+| End failure | v1 HEAD: `giveaway.end_error` answer + owner DM `GIVEAWAY ERROR\n\n<e>` | same; the DM's own failure is logged, never raised | ✅ |
 | Pin | best-effort | same | ✅ |
 | Enter | admin-only, name-keyed, racy | open, id-keyed, atomic | ⚠️ D-GA-2/3/4 |
 | Already entered | `giveaway.in` | same | ✅ |
@@ -118,3 +119,11 @@ English, which is what `locales.get` already does for every flat key.
 | Unit | `packages/cb-gateway/tests/test_giveaway.py` — trigger, callback grammar, keyboards, the draw, and the `es` per-key fallback |
 | Integration | `qa/integration/test_giveaways.py` — real Citus: chat-scoped lookup, duplicate entry, same-name entrants, ten concurrent entries, cascade, re-point, and `Task Count: 1` on both reads |
 | Acceptance | `qa/features/x_giveaways.feature` + `qa/test_x_giveaways.py` — ten scenarios, authored |
+
+## platform_v1_sync_2026_12 — R3
+
+* `/giveaway <prize>` stores `prize[:200]` in `pending_giveaways` (v1 HEAD cap; a
+  200-char prize is unchanged). This supersedes the "no truncation" note in D-GA-1.
+* Any unexpected exception while ending a giveaway answers the presser with
+  `giveaway.end_error` and DMs `CB_OWNER_ID` the text `GIVEAWAY ERROR\n\n<exception>`.
+  An owner-DM failure is logged (`giveaway.owner_dm_failed`) and swallowed.
