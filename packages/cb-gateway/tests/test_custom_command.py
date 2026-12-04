@@ -84,6 +84,9 @@ class TestCustomCommandNameFilter:
     async def test_is_case_insensitive(self) -> None:
         assert await CustomCommandName()(_message("/LOUIE"))
 
+    async def test_a_capitalised_command_matches_and_is_normalised(self) -> None:
+        assert await CustomCommandName()(_message("/Louie 1")) == {"custom": ("louie", "1")}
+
     async def test_ignores_a_command_with_no_pool(self) -> None:
         assert await CustomCommandName()(_message("/nobody")) is False
 

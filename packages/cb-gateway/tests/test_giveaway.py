@@ -186,3 +186,104 @@ def test_caption_substitutes_in_every_language() -> None:
         assert "@bob" in caption
         assert "cake" in caption
         assert "%(" not in caption
+
+
+# ----------------------------------------- prize cap + owner error DM (R3)
+
+
+class _Reply:
+    def __init__(self) -> None:
+        self.replies: list[str] = []
+
+    async def reply(self, text: str, **_kw: object) -> None:
+        self.replies.append(text)
+
+
+@dataclass
+class _Parsed:
+    args: str
+
+
+async def _run_ask(monkeypatch: pytest.MonkeyPatch, prize: str) -> list[tuple[str, str]]:
+    from types import SimpleNamespace
+
+    from cb_gateway.handlers import giveaway as ga
+
+    stored: list[tuple[str, str]] = []
+
+    async def fake_ctx(_bot: object, _msg: object) -> object:
+        return SimpleNamespace(
+            enabled=lambda _f: True,
+            lang="en",
+            is_admin=True,
+            actor=SimpleNamespace(user_id=1),
+        )
+
+    async def fake_put(token: str, value: str) -> None:
+        stored.append((token, value))
+
+    monkeypatch.setattr(ga, "context_for", fake_ctx)
+    monkeypatch.setattr(ga.pending_giveaways, "put", fake_put)
+    msg = _Reply()
+    msg.bot = None  # type: ignore[attr-defined]
+    await ga.giveaway_ask(msg, _Parsed(prize))  # type: ignore[arg-type]
+    return stored
+
+
+async def test_prize_over_200_chars_is_truncated(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored = await _run_ask(monkeypatch, "x" * 150 + "y" * 100)
+    assert stored[0][1] == "x" * 150 + "y" * 50
+
+
+async def test_prize_of_200_chars_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored = await _run_ask(monkeypatch, "z" * 200)
+    assert stored[0][1] == "z" * 200
+
+
+class _Cb:
+    def __init__(self) -> None:
+        self.answers: list[str] = []
+
+    async def answer(self, text: str = "") -> None:
+        self.answers.append(text)
+
+
+class _Bot:
+    def __init__(self, fail_dm: bool = False) -> None:
+        self.dms: list[tuple[int, str]] = []
+        self.fail_dm = fail_dm
+
+    async def send_message(self, chat_id: int, text: str, **_kw: object) -> None:
+        if self.fail_dm:
+            raise RuntimeError("dm blocked")
+        self.dms.append((chat_id, text))
+
+
+async def _run_end(monkeypatch: pytest.MonkeyPatch, bot: _Bot) -> _Cb:
+    from types import SimpleNamespace
+
+    from cb_gateway.handlers import giveaway as ga
+
+    async def boom(*_a: object, **_k: object) -> None:
+        raise RuntimeError("kaput")
+
+    monkeypatch.setattr(ga.giveaways, "by_message", boom)
+    monkeypatch.setattr(ga, "get_settings", lambda: SimpleNamespace(owner_id=42))
+    cb = _Cb()
+    ctx = SimpleNamespace(lang="en", group_id=-1)
+    await ga._end(cb, bot, ctx, 5)  # type: ignore[arg-type]  # noqa: SLF001 - drives the end path directly; the callback router adds nothing under test
+    return cb
+
+
+async def test_end_exception_answers_presser_and_dms_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bot = _Bot()
+    cb = await _run_end(monkeypatch, bot)
+    assert cb.answers == [gtext("en", "end_error")]
+    assert bot.dms == [(42, "GIVEAWAY ERROR\n\nkaput")]
+
+
+async def test_owner_dm_failure_does_not_propagate(monkeypatch: pytest.MonkeyPatch) -> None:
+    cb = await _run_end(monkeypatch, _Bot(fail_dm=True))
+    assert cb.answers == [gtext("en", "end_error")]

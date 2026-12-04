@@ -264,3 +264,18 @@ async def test_capture_new_rules_saves_and_confirms_for_an_admin(
     upsert.assert_awaited_once_with(-100, 555, "Be nice.")
     message.reply.assert_awaited_once_with(rules_handler.RULES_UPDATED_TEXT)
     bot.delete_message.assert_awaited_once()
+
+
+# ----------------------------------- case-insensitivity (v1 f7ec8ed2, R6)
+
+
+@pytest.mark.parametrize("text", ["/Rules", "/RULES", "/RULES@CookieMWbot", "/rules@cookiemwbot"])
+@pytest.mark.asyncio
+async def test_capitalised_rules_reaches_the_rules_handler_not_the_catch_all(text: str) -> None:
+    from cb_core.textmatch import parse_command
+
+    result = await CommandName("rules")(_FakeMessage(text), bot_username="CookieMWbot")
+    assert result is not False, f"{text!r} did not resolve to the rules command"
+    # The catch-all skips anything `parse_command` recognises (image_search.py).
+    parsed = parse_command(text, "CookieMWbot")
+    assert parsed is not None and parsed.name == "rules"

@@ -88,3 +88,12 @@ slip and is not reproduced — recorded in
 | Acceptance — QA's six + four net-new | `qa/features/fun_partneredcons.feature`, `qa/test_fun_partneredcons.py` |
 
 No integration-layer test: no persistence, no query.
+
+## platform_v1_sync_2026_12 — R4 (v1 `8348cd30`, `Miscellaneous.py:264-300`)
+
+Caption data updated verbatim, v1's typos included:
+
+* **Patas**: date 11/12/2026; when-line `📆 11 a 13/12` (span +2, was +3); site `eventopatas.com` (was `patas.site`).
+* **BFF**: date 10/9/2027; headline `Brasil FurFest 2027 - Teorias da Conspiração` (no `!`); literal when-line `📆 10 a 12 de Setembro`; venue `📍 Hotel Vilage Inn All Inclusive Poços de Caldas`.
+* **FurSMeet**: date 31/12/2069; headline `Faltam ?? dias para o FurSMeet {year}!` (no computed count); literal `📆 Sei la quando` and `📍 Na casa do hal talvez n sei`.
+* The `event.*` locale objects (en `bff.cta` list included) already matched v1 HEAD in en/pt/es; no catalog change was needed.

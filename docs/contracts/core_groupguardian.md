@@ -15,8 +15,8 @@ v1 handlers: `captcha_message`/`solve_captcha`/`check_captcha`/`parse_line_captc
 A photo (`captcha.write(password, 'CAPTCHA.png')` — a 4-character numeric
 password rendered as an image, from the characters `'0','2','3','4','5','6',
 '8','9'`), sent as a reply to the join event, caption localised
-(`captcha.title`), with three inline buttons: "ADMINS: Approve"
-(`CAPTCHAAPPROVE`), "Call Admins" (`CAPTCHACALLADMIN`), "I'm not a Robot!"
+(`captcha.title`), with inline buttons: "ADMINS: Approve"
+(`CAPTCHAAPPROVE`), "ADMINS: Ban" (`CAPTCHABAN`, v1 714f4de8), "Call Admins" (`CAPTCHACALLADMIN`), "I'm not a Robot!"
 (`CAPTCHASELF`). The answer is submittable by replying with text.
 
 **Two real v1 defects, found by tracing the code, not inferred from the QA
@@ -60,8 +60,8 @@ button is preserved (a legitimate designed feature, not a defect); the
 | Trigger | `new_chat_members` join event, **only when the joiner added themselves** — `msg['from']['id'] == msg['new_chat_participant']['id']` (`COOKIEBOT.py:142`, the `elif` sibling of the "someone else added them" branch at `:136`). An invited member never gets a captcha, only ever `welcome_message`. |
 | Preconditions | `captchatimespan > 0` (`group_configs.captcha_timeout_seconds`, v1 default 300s, `Configurations.py:111`) **and** `myself['username'] in listaadmins` — the bot itself must be an admin of the group (`COOKIEBOT.py:147`). Also gated behind `util_doomlist`'s checks (`check_human`/`check_cas`/`check_banlist`/`check_banlist_public`) not already having kicked the joiner, and behind `check_raid`'s anti-raid ban not having fired (`GroupShield.py:118-138,232`) — both out of scope here, see Boundary. |
 | Cooldowns / quotas | 5 attempts per challenge, hardcoded (`GroupShield.py:263`, the trailing `5` written into every `Captcha.txt` line), not configurable, not per-language. |
-| Success output | v1: the image caption + 3 buttons (see above). v2 (fixed): the same localised caption text (`captcha.title`, byte-identical), plus the arithmetic prompt appended, plus one button per shuffled answer option, plus the admin-approve button. Sent as a reply to the join message. |
-| Failure output (wrong text answer) | Hardcoded, **unconditionally Portuguese regardless of group language**: `"Senha incorreta, por favor tente novamente."` (`GroupShield.py:340` — no `language=` kwarg reaches `send_message`'s translate call). Preserved verbatim: a user-visible quirk, not a defect. |
+| Success output | v1: the image caption + 3 buttons (see above). v2 (fixed): the same localised caption text (`captcha.title`, byte-identical), plus the arithmetic prompt appended, plus one button per shuffled answer option, plus the admin-approve and admin-ban buttons (button order: options, Approve, Ban). Sent as a reply to the join message. |
+| Failure output (wrong text answer) | Hardcoded, **unconditionally Portuguese regardless of group language**: `"Código incorreto, por favor tente novamente."` (v1 7b44e6f8; was "Senha incorreta…") (`GroupShield.py:340` — no `language=` kwarg reaches `send_message`'s translate call). Preserved verbatim: a user-visible quirk, not a defect. |
 | Failure output (attempts exhausted) | `captcha.limit` as the `reason`, substituted into `captcha.kick`, then the user is banned (`kickChatMember`) and **unbanned again 30 seconds later** (`threading.Timer(30, cookiebot.unbanChatMember, ...)`, `GroupShield.py:298-305`) — a temporary ban, not permanent. |
 | Failure output (timeout) | Same kick/unban flow, `reason = captcha.time`. |
 | Failure output (ban API call itself fails) | `captcha.error_kick` sent instead, no unban scheduled (there was nothing to unban) — `GroupShield.py:303-305`. |
@@ -209,7 +209,8 @@ added:
 | `CAPTCHASELF` self-tap free pass | **changed (intentional, bug fix)** | dropped entirely; a newcomer tapping the admin-only button has no effect. |
 | `CAPTCHAAPPROVE` admin override | same (shape) | preserved as a real feature: an admin/owner can bypass verification for a newcomer. `ownerID`'s separate bot-owner bypass (`str(from_id) == str(ownerID)`) is not composed, same omission the `core_welcome`/`core_rules` ports already made for their own admin checks — `Settings.owner_id` exists but is otherwise unused anywhere in this codebase. |
 | Attempts cap | same | 5, hardcoded, matching `GroupShield.py:263`. |
-| Wrong-answer text | same (preserved quirk) | hardcoded Portuguese regardless of group language, byte-identical. |
+| `CAPTCHABAN` admin ban button (v1 714f4de8) | ported, scope narrowed | "ADMINS: Ban" (`captcha.button_ban`), placed directly after Approve. Admin/owner press bans the pressed captcha's newcomer **permanently** (no 30s unban), sends `captcha.kick` with reason `captcha.adminban`, or `captcha.error_kick` on a Telegram error, deletes the captcha message and the challenge row. Non-admin or newcomer press: no-op. **v1 whole-chat-ban scope is not reproduced**: v1 bans every pending captcha user in the chat (the same whole-chat defect already fixed for Approve); v2 bans only the newcomer of the pressed captcha. |
+| Wrong-answer text | same (v1 7b44e6f8 text, preserved quirk) | `"Código incorreto, por favor tente novamente."`, hardcoded Portuguese regardless of group language. |
 | Kick + reason selection (limit before time) | same | `attempts >= MAX` checked before `expires_at`, matching v1's `if attempts <= 0: ... else: ...` inside an `or` guard. |
 | Kick is temporary (30s auto-unban) | same | `asyncio.create_task` sleep-then-unban, same shape as v1's `threading.Timer`, non-blocking on the reply path. |
 | Kick failure -> `error_kick` text, no unban scheduled | same | |

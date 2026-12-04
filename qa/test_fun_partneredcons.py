@@ -152,7 +152,7 @@ def bot_sends_a_picture(telegram: MockTelegram, event: str) -> None:
 def picture_has_a_countdown(telegram: MockTelegram) -> None:
     caption = str(_photo_calls(telegram)[-1].get("caption", ""))
     assert "Patas" in caption, caption
-    assert "📆 11 a 14/12" in caption, caption
+    assert "📆 11 a 13/12" in caption, caption
 
 
 @then("the picture should carry no caption at all")

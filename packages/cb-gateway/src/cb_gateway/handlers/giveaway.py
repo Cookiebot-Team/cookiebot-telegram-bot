@@ -88,6 +88,9 @@ WINNER_CHOICES: tuple[int, ...] = (1, 2, 3, 4, 5)
 #: either.
 NOT_ADMIN_TEXT = "Only admins can do this"
 
+#: v1 HEAD caps the stored prize at 200 characters (`Giveaways.py`, was 20).
+PRIZE_MAX_CHARS = 200
+
 
 # --------------------------------------------------------------------- strings
 
@@ -281,7 +284,7 @@ async def giveaway_ask(message: Message, parsed: ParsedCommand | None = None) ->
         return
 
     token = pending_giveaways.new_token()
-    await pending_giveaways.put(token, prize)
+    await pending_giveaways.put(token, prize[:PRIZE_MAX_CHARS])
     await message.reply(gtext(ctx.lang, "create"), reply_markup=winner_keyboard(token))
 
 
@@ -390,6 +393,24 @@ async def _enter(callback: CallbackQuery, ctx: ChatContext, message_id: int) -> 
 
 
 async def _end(callback: CallbackQuery, bot: Bot, ctx: ChatContext, message_id: int) -> None:
+    """The draw, wrapped like v1 HEAD's whole-body `except` in `giveaways_end`:
+    an unexpected failure answers the presser with `giveaway.end_error` and
+    DMs the owner `GIVEAWAY ERROR\\n\\n<e>`; a failed DM is logged, never raised."""
+    try:
+        await _end_flow(callback, bot, ctx, message_id)
+    except Exception as exc:  # noqa: BLE001 - v1's whole-body `except`
+        log.warning("giveaway.end_failed", error=str(exc))
+        with contextlib.suppress(Exception):
+            await callback.answer(text=gtext(ctx.lang, "end_error"))
+        owner_id = get_settings().owner_id
+        if owner_id:
+            try:
+                await bot.send_message(owner_id, f"GIVEAWAY ERROR\n\n{exc}")
+            except Exception as dm_exc:  # noqa: BLE001 - DM failure is only logged
+                log.warning("giveaway.owner_dm_failed", error=str(dm_exc))
+
+
+async def _end_flow(callback: CallbackQuery, bot: Bot, ctx: ChatContext, message_id: int) -> None:
     """The draw. v1: `giveaways_end` (`:101-163`)."""
     giveaway = await giveaways.by_message(ctx.group_id, message_id)
     if giveaway is None:

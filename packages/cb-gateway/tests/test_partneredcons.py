@@ -57,7 +57,7 @@ class TestCaptionFor:
         assert caption is not None
         assert "3️⃣" in caption
         # v1 prints the hardcoded day/month, never a wrapped-forward one.
-        assert "📆 11 a 14/12" in caption
+        assert "📆 11 a 13/12" in caption
 
     def test_happening_now_replaces_the_whole_caption_with_the_youtube_link(self) -> None:
         caption = pc.caption_for(_PATAS, dt.datetime(2026, 12, 13), "en")
@@ -98,3 +98,50 @@ class TestEventTable:
 
         for event in pc._EVENTS:  # noqa: SLF001
             assert legacy_assets.entries_for(event.prefix), event.prefix
+
+
+def _event(command: str) -> pc.Event:
+    return next(e for e in pc._EVENTS if e.command == command)  # noqa: SLF001
+
+
+class TestV1HeadCaptions:
+    """v1 `8348cd30` `Miscellaneous.py:264-300`, exact text, frozen "now"."""
+
+    def test_patas(self) -> None:
+        caption = pc.render_caption(_event("con_patas"), 3, "CTA")
+        assert caption == (
+            "<b> Faltam 3 dias para o Patas! </b>\n\n<i> CTA </i>\n"
+            "🐾🍌🐾🐒🐾🍌🐾🐒🐾🍌🐾🐒🐾🍌\n\n"
+            "📆 11 a 13/12, Sorocaba Park Hotel\n"
+            "💻 Ingressos em: eventopatas.com\n"
+            "📲 Grupo do evento: @EventoPatas"
+        ).replace("Faltam 3 dias", "Faltam 3️⃣ dias")
+
+    def test_bff_2027(self) -> None:
+        caption = pc.caption_for(_event("con_bff"), dt.datetime(2027, 9, 1), "en")
+        assert caption is not None
+        assert (
+            "<b> Faltam 1️⃣0️⃣ dias para a Brasil FurFest 2027 - Teorias da Conspiração </b>" in caption
+        )
+        assert (
+            "\n\n📆 10 a 12 de Setembro\n📍 Hotel Vilage Inn All Inclusive Poços de Caldas\n💻 Site: "
+            in caption
+        )
+        assert caption.endswith("📲 Grupo do evento: @brasilfurfest")
+
+    def test_fursmeet_placeholder(self) -> None:
+        caption = pc.caption_for(_event("con_fursmeet"), dt.datetime(2026, 1, 1), "en")
+        assert caption is not None
+        assert caption.startswith("<b> Faltam ?? dias para o FurSMeet 2069! </b>")
+        assert "\n\n📆 Sei la quando\n📍 Na casa do hal talvez n sei\n🎫Link" in caption
+
+    def test_en_bff_cta_list_equals_v1(self) -> None:
+        from cb_core import locales
+
+        bff = locales.nested_value("event", "bff", "en")
+        assert isinstance(bff, dict)
+        cta = bff["cta"]
+        assert len(cta) == 17
+        assert cta[0].startswith("A Brasil FurFest tem, entre outros objetivos")
+        assert cta[9].startswith("Em 2027, a Brasil FurFest mergulha no universo das Teorias")
+        assert cta[-1].startswith("O clima de montanha de Poços de Caldas")

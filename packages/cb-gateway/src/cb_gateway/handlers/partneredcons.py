@@ -93,7 +93,7 @@ class Event(Struct, frozen=True):
     `caption` is a `str.format` template rather than an f-string so the whole
     table can be data; the fields it may use are `days` (already keycapped),
     `cta`, `day`, `month`, `year` and `day_end` — the last being v1's own
-    `day + N`, where N differs per event (3 for patas, 2 for bff, 4 for
+    `day + N`, where N differs per event (2 for patas, 2 for bff, 4 for
     furcamp…) and is baked into each template's arithmetic at build time.
     """
 
@@ -109,36 +109,36 @@ class Event(Struct, frozen=True):
 #: The five ported events plus `/trex`, in v1's own `elif` order
 #: (`Miscellaneous.py:264-318`). Dates, venue names, ticket links and group
 #: handles are copied verbatim from those f-strings — including the ones that
-#: are already in the past (`fursmeet` 2025, `pawstral` 2025, `bff` 2026),
+#: are already in the past (`pawstral` 2025; `fursmeet`'s 2069 is a placeholder),
 #: because the wraparound above is what v1 does with them.
 _EVENTS: tuple[Event, ...] = (
     Event(
-        "con_patas", "Countdown/Patas", "patas", (11, 12, 2026), days_span=3,
+        "con_patas", "Countdown/Patas", "patas", (11, 12, 2026), days_span=2,
         caption=(
             "<b> Faltam {days} dias para o Patas! </b>\n\n<i> {cta} </i>\n"
             "🐾🍌🐾🐒🐾🍌🐾🐒🐾🍌🐾🐒🐾🍌\n\n"
             "📆 {day} a {day_end}/{month}, Sorocaba Park Hotel\n"
-            "💻 Ingressos em: patas.site\n"
+            "💻 Ingressos em: eventopatas.com\n"
             "📲 Grupo do evento: @EventoPatas"
         ),
     ),
     Event(
-        "con_bff", "Countdown/BFF", "bff", (17, 7, 2026), days_span=2,
+        "con_bff", "Countdown/BFF", "bff", (10, 9, 2027), days_span=2,
         caption=(
-            "<b> Faltam {days} dias para a Brasil FurFest 2026 - Sem Tempo Irmão! </b>\n\n"
+            "<b> Faltam {days} dias para a Brasil FurFest 2027 - Teorias da Conspiração </b>\n\n"
             "<i> {cta} </i>\n🐾🟩🐾🟨🐾🟩🐾🟨🐾🟩🐾🟨🐾🟩\n\n"
-            "📆 {day} a {day_end}/{month}\n📍 Hotel Premium - Campinas\n"
+            "📆 10 a 12 de Setembro\n📍 Hotel Vilage Inn All Inclusive Poços de Caldas\n"
             "💻 Site: brasilfurfest.com.br, upgrades até 1 mês antes do evento "
             "através do email reg@brasilfurfest.com.br\n"
             "📲 Grupo do evento: @brasilfurfest"
         ),
     ),
     Event(
-        "con_fursmeet", "Countdown/FurSMeet", "fursmeet", (21, 11, 2025), days_span=2,
+        "con_fursmeet", "Countdown/FurSMeet", "fursmeet", (31, 12, 2069), days_span=2,
         caption=(
-            "<b> Faltam {days} dias para o FurSMeet {year}! </b>\n\n<i> {cta} </i>\n"
+            "<b> Faltam ?? dias para o FurSMeet {year}! </b>\n\n<i> {cta} </i>\n"
             "🦕🦖🦫🦕🦖🦫🦕🦖🦫🦕🦖🦫🦕🦖🦫\n\n"
-            "📆 {day} a {day_end}/{month}, Santa Maria, Rio Grande do Sul\n"
+            "📆 Sei la quando\n📍 Na casa do hal talvez n sei\n"
             "🎫Link para comprar ingresso: fursmeet.carrd.co\n"
             "💻 Informações no site: fursmeet.wixsite.com/fursmeet\n"
             "📲 Grupo do evento: @fursmeetchat"

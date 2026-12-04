@@ -1,6 +1,7 @@
 """core_groupguardian — join captcha.
 
-v1: `captcha_message`/`solve_captcha`/`check_captcha`
+v1 (`origin/main` 8348cd30; admin-ban button 714f4de8, wrong-answer text 7b44e6f8):
+`captcha_message`/`solve_captcha`/`check_captcha`
 (`../COOKIEBOT-Telegram-Group-Bot/Bot/GroupShield.py:231-265,313-345`), dispatched
 from `../COOKIEBOT-Telegram-Group-Bot/Bot/COOKIEBOT.py:147-148` (join gate),
 `:298-299` (reply-to-caption match), `:309-316` (catch-all fallback),
@@ -95,11 +96,12 @@ MAX_ATTEMPTS = 5
 # the group's own language (`GroupShield.py:340` — no `language=` kwarg reaches
 # `send_message`'s `translate()` call). Preserved verbatim: a user-visible quirk,
 # not a silent-failure bug (AGENTS.md `/migrate-feature` Phase 2 rule).
-WRONG_ANSWER_TEXT = "Senha incorreta, por favor tente novamente."
+WRONG_ANSWER_TEXT = "Código incorreto, por favor tente novamente."
 
 # Sentinel option for the admin-override button. Never a plausible arithmetic
 # sum or emoji, so it can never collide with a real answer.
 _APPROVE_OPTION = "APPROVE"
+_BAN_OPTION = "BAN"
 
 
 # --------------------------------------------------------------------- strings
@@ -279,6 +281,14 @@ async def _issue_challenge(message: Message, ctx: ChatContext, newcomer: User) -
             )
         ]
     )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=strings.get("button_ban", "ADMINS: Ban"),
+                callback_data=captcha.callback_payload(challenge.nonce, _BAN_OPTION),
+            )
+        ]
+    )
     keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
 
     sent = await message.reply(text, reply_markup=keyboard)
@@ -370,8 +380,8 @@ async def on_captcha_callback(callback: CallbackQuery) -> None:
     chat_title = message.chat.title
 
     if presser.id == newcomer_id:
-        if option == _APPROVE_OPTION:
-            # The newcomer tapped the admin-only button themselves: no effect,
+        if option in (_APPROVE_OPTION, _BAN_OPTION):
+            # The newcomer tapped an admin-only button themselves: no effect,
             # matching v1 (`CAPTCHAAPPROVE` requires `from_id` in the admin list
             # or the bot owner, `COOKIEBOT.py:391`) — the newcomer's own
             # self-tap free pass (`CAPTCHASELF`) is the fixed defect, not
@@ -390,6 +400,22 @@ async def on_captcha_callback(callback: CallbackQuery) -> None:
         # their fresh `User` has to be fetched instead of reused from the event.
         member = await bot.get_chat_member(chat_id, newcomer_id)
         await _succeed(ctx, bot, chat_id, chat_title, member.user, row)
+        with contextlib.suppress(Exception):
+            await callback.answer()
+        return
+
+    if option == _BAN_OPTION and ctx.is_admin:
+        # v1 `CAPTCHABAN` (714f4de8) bans every pending captcha user in the chat;
+        # v2 bans only the newcomer this captcha belongs to (see contract).
+        await _ban(
+            ctx,
+            bot,
+            chat_id,
+            newcomer_id,
+            reason_key="adminban",
+            unban=False,
+            captcha_message_id=row["message_id"],
+        )
         with contextlib.suppress(Exception):
             await callback.answer()
         return
@@ -459,9 +485,27 @@ async def _fail_attempt(
 async def _kick(ctx: ChatContext, bot: Bot, chat_id: int, user_id: int, *, reason_key: str) -> None:
     """v1: `cookiebot.kickChatMember` + a 30s-later `unbanChatMember`
     (`GroupShield.py:298-305`) — a temporary ban, not permanent."""
+    await _ban(ctx, bot, chat_id, user_id, reason_key=reason_key, unban=True)
+
+
+async def _ban(
+    ctx: ChatContext,
+    bot: Bot,
+    chat_id: int,
+    user_id: int,
+    *,
+    reason_key: str,
+    unban: bool,
+    captcha_message_id: int | None = None,
+) -> None:
+    """Shared ban path: `unban=True` is the timed kick, `unban=False` the
+    permanent admin ban. Deletes the captcha message when one is given."""
     strings = _captcha_strings(ctx.lang)
     reason = strings.get(reason_key, reason_key)
     await _delete_challenge(ctx.group_id, user_id)
+    if captcha_message_id is not None:
+        with contextlib.suppress(Exception):
+            await bot.delete_message(chat_id, captcha_message_id)
     try:
         await bot.ban_chat_member(chat_id, user_id)
     except TelegramAPIError as exc:
@@ -488,7 +532,8 @@ async def _kick(ctx: ChatContext, bot: Bot, chat_id: int, user_id: int, *, reaso
         outcome=f"kicked_{reason_key}",
         handler="groupguardian",
     )
-    _schedule_unban(bot, chat_id, user_id)
+    if unban:
+        _schedule_unban(bot, chat_id, user_id)
 
 
 # The event loop keeps only a weak reference to a running task, so a bare

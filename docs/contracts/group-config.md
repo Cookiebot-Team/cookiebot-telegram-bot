@@ -48,7 +48,7 @@ These are the values served in-process when the backend has no config document y
 
 | v1 name (Java field / Python var) | v1 default (`Configurations.py:111`) | v2 column (`0001_initial_schema.py:158-180`) | v2 SQL default | Match? |
 |---|---|---|---|---|
-| `furbots` / `FurBots` | `1` (true) | `allow_furbots` | `true` | same |
+| `furbots` / `FurBots` | `1` (true) | `allow_furbots` | `true` | same; enforced, see "FurBots command ignore" |
 | `sfw` | `1` (true) | `sfw` | `true` | same |
 | `stickerSpamLimit` / `stickerspamlimit` | `5` | `sticker_spam_limit` | `5` | same |
 | `timeWithoutSendingImages` / `limbotimespan` | `600` (seconds) | `media_restrict_seconds` | `0` | **mismatch** |
@@ -226,3 +226,21 @@ typing `/reload`.
 - `sticker_spam_window_s`, `doomlist_enabled`: v2-only columns, no v1 field. Both
   default to v1's actual (buggy, in the sticker case) always-on behaviour.
 - No v1 field is missing a v2 column.
+
+## FurBots command ignore (platform_v1_sync_2026_12 R5)
+
+`allow_furbots` (v1 `furbots`) is now **enforced**. When true, a group command
+whose key `text.lower().split()[0].split('@')[0]` is in v1's
+`FurBots_functions.txt` (`cb_core/asset_data/furbots/`, loaded by
+`cb_core.furbots`) is consumed silently by `cb_gateway.handlers.furbots`,
+registered before `custom_command` and the image-search catch-all: no custom
+command, no image search.
+
+* Case-insensitive (`/FFPost`, `/FFPOST`).
+* **Deliberate v1-defect fix:** a command that resolves through
+  `textmatch.COMMAND_ALIASES` (`/random`, `/commands`, `/ship`, `/roll` collide
+  with the list) is still handled.
+* List entries containing `@` (`/grow@growlegbot`) never equal v1's key, so they
+  never match; commands addressed to another bot are already ignored by v2's
+  @-target rule.
+* `allow_furbots` false: no change (today's behaviour).
