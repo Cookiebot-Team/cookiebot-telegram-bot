@@ -24,7 +24,7 @@ docs/contracts/        per-feature behaviour contracts, referenced by the tests
 
 Reference repos, read-only, one directory up:
 
-- `../COOKIEBOT-Telegram-Group-Bot` — v1 bot (Python, telepot). **The behavioural source of truth.**
+- `../COOKIEBOT-Telegram-Group-Bot` — v1 bot (Python, telepot). **The behavioural source of truth.** Last synced to v1 `origin/main` `8348cd30` (2026-10-21); the port baseline was `8e0f923a` (2026-05-07). See `.specs/features/platform_v1_sync_2026_12/`.
 - `../COOKIEBOT-backend` — v1 backend (Java/Spring, MongoDB). Source of truth for stored shapes.
 - `../Cookiebot-QA` — Gherkin specs. Source of truth for intended behaviour.
 

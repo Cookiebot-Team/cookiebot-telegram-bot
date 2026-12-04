@@ -244,3 +244,10 @@ welcome message has always produced.
 Nothing outstanding for `cb_core/textmatch.py` — all three v1 aliases
 (`newwelcome`, `novobemvindo`, `nuevabienvenida`) are already registered in
 `COMMAND_ALIASES`.
+
+## v1 sync note (platform_v1_sync_2026_12, R7)
+
+v1 `8348cd30` (`GroupShield.py`, 9e7c840b) extended the hardcoded welcome
+exclusion list with `-1001468185802`. Still **deliberately not ported**, for the
+reason in the Known defects row: it is a deployment-specific chat id, not a
+behaviour.
