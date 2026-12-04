@@ -34,6 +34,7 @@ from cb_gateway.handlers import (
     firecracker,
     fortune,
     fun_random,
+    furbots,
     gender,
     giveaway,
     groupguardian,
@@ -136,6 +137,10 @@ def build_router() -> Router:
     # its trigger list is *data* (the exported Custom/ folder names), so a
     # folder that happens to be named after a real command must never shadow
     # the real one. Everything above claims its own trigger first.
+    # FurBots ignore goes first of the two: a listed command in an
+    # `allow_furbots` group is consumed silently, before custom_command and the
+    # image-search catch-all can answer it (R5; cb_core.furbots).
+    root.include_router(furbots.router)
     root.include_router(custom_command.router)
 
     # x_image_search's catch-all: literally "no other command matched", so it

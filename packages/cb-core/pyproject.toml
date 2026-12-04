@@ -92,3 +92,5 @@ where = ["src"]
 # (cb_core/image_search.py). Read through importlib.resources like the locale
 # catalogs, so it has to be in the wheel.
 "cb_core.asset_data.search" = ["*.txt"]
+# cb_core/furbots.py: v1's Static/FurBots_functions.txt, vendored verbatim.
+"cb_core.asset_data.furbots" = ["*.txt"]
