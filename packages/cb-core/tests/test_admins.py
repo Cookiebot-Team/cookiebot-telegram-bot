@@ -8,6 +8,7 @@ per the "don't fake our own code" rule for the layers above this one.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -450,3 +451,47 @@ class TestInfrastructureOutages:
         # Not "everyone", not an exception: nobody.
         assert await admins_mod.admins(bot, -100778) == ()
         assert await admins_mod.is_admin(bot, -100778, 700) is False
+
+
+# --------------------------------------------------------------- concurrent misses
+
+
+class _SlowBot(FakeBot):
+    """Yields to the loop inside the Telegram call, so concurrent misses overlap
+    the way they do in production (getChatAdministrators is a network round trip)."""
+
+    async def get_chat_administrators(self, chat_id: int) -> list[Any]:
+        await asyncio.sleep(0.01)
+        return await super().get_chat_administrators(chat_id)
+
+
+class TestConcurrentMisses:
+    async def test_concurrent_misses_share_one_telegram_fetch(
+        self, fake_l2: FakeL2Cache, fake_clock: list[float]
+    ) -> None:
+        """Five updates for a group nobody has resolved yet arrive together: one
+        Telegram call, five identical answers - not five fetches racing to write
+        the same `group_admins` rows (the `admins.persist_failed` duplicate-key
+        warnings seen under load, 2026-12-04)."""
+        bot = _SlowBot([make_owner(1)])
+        results = await asyncio.gather(*(admins_mod.admins(bot, group_id=-50) for _ in range(5)))
+        assert [[a.user_id for a in r] for r in results] == [[1]] * 5
+        assert len(bot.calls) == 1
+
+    async def test_a_failed_fetch_is_not_left_in_flight(
+        self, fake_l2: FakeL2Cache, fake_clock: list[float], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The shared fetch is per miss, not a cache: once it finishes - even by
+        failing - the next miss asks Telegram again."""
+
+        async def no_persisted(_group_id: int) -> tuple[admins_mod.Admin, ...]:
+            return ()
+
+        monkeypatch.setattr(admins_mod, "_read_persisted", no_persisted)
+        failing = _SlowBot(error=RuntimeError("telegram down"))
+        assert await admins_mod.admins(failing, group_id=-51) == ()
+        assert admins_mod._inflight == {}  # noqa: SLF001 - the single-flight table is the seam under test
+
+        healthy = _SlowBot([make_owner(2)])
+        assert [a.user_id for a in await admins_mod.admins(healthy, group_id=-51)] == [2]
+        assert len(healthy.calls) == 1

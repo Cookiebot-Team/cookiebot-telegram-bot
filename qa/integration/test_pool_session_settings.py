@@ -74,3 +74,66 @@ class TestSessionSettingsAreApplied:
         elapsed = time.perf_counter() - started
         assert row is not None, "no tenants row to introspect against"
         assert elapsed < 1.0, f"type introspection took {elapsed:.1f}s — see cb_core/db.py"
+
+
+class TestReleaseWithoutResetQuery:
+    """`PooledConnection` drops asyncpg's reset query. These pin what release
+    must still guarantee on a real server, on a one-connection pool so the
+    second checkout is provably the same connection."""
+
+    async def _pool(self) -> Any:
+        import asyncpg
+
+        from cb_core.settings import get_settings
+
+        settings = get_settings()
+        return await asyncpg.create_pool(
+            dsn=settings.pg_dsn,
+            min_size=1,
+            max_size=1,
+            connection_class=db.PooledConnection,
+            server_settings=db._server_settings(settings, with_citus=True),  # noqa: SLF001 - the production settings are what is under test
+        )
+
+    def test_an_open_transaction_is_rolled_back_on_release(
+        self, pg: ModuleType, run: Callable[[Coroutine[Any, Any, Any]], Any]
+    ) -> None:
+        async def scenario() -> tuple[bool, str, str]:
+            pool = await self._pool()
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute("BEGIN")
+                    pid = await conn.fetchval("SELECT pg_backend_pid()")
+                async with pool.acquire() as conn:
+                    assert await conn.fetchval("SELECT pg_backend_pid()") == pid, "same connection"
+                    state = await conn.fetchval(
+                        "SELECT state FROM pg_stat_activity WHERE pid = pg_backend_pid()"
+                    )
+                    return conn.is_in_transaction(), state, await conn.fetchval("SHOW jit")
+            finally:
+                await pool.close()
+
+        in_tx, state, jit = run(scenario())
+        assert in_tx is False
+        assert state == "active"  # not "idle in transaction"
+        assert jit == "off", "startup GUCs need no RESET ALL to stay in force"
+
+    def test_release_sends_no_reset_statement(
+        self, pg: ModuleType, run: Callable[[Coroutine[Any, Any, Any]], Any]
+    ) -> None:
+        async def scenario() -> str:
+            pool = await self._pool()
+            try:
+                async with pool.acquire() as conn:
+                    pid = await conn.fetchval("SELECT pg_backend_pid()")
+                    await conn.fetchval("SELECT 1")
+                # Released: a reset query, if any, has run on that backend by
+                # now. Read its last statement from a different connection.
+                row = await pg.fetchrow(
+                    "SELECT query FROM pg_stat_activity WHERE pid = $1", pid, name="test"
+                )
+                return str(row["query"]) if row else ""
+            finally:
+                await pool.close()
+
+        assert run(scenario()) == "SELECT 1"
