@@ -27,13 +27,11 @@ _pool: asyncpg.Pool | None = None
 #: Startup parameters for every pooled connection. Both exist for the same
 #: 23-second query.
 #:
-#: Startup parameters, not `SET` in the pool's `init` hook, and that is not a
-#: style choice: asyncpg resets a connection when it is *released*, with
-#: `pg_advisory_unlock_all(); CLOSE ALL; UNLISTEN *; RESET ALL` — the span that
-#: appears in every trace in this system. `RESET ALL` returns every GUC to the
-#: value it had at startup, so anything `SET` in `init` survives exactly one
-#: checkout and then silently reverts. Sent in the startup packet, these *are*
-#: the value `RESET ALL` resets to.
+#: Startup parameters, not `SET` in the pool's `init` hook: they are part of the
+#: session from its first byte and nothing on the release path can revert them.
+#: (asyncpg's default release ran `RESET ALL`, which reverts anything `SET` in
+#: `init` after one checkout; `PooledConnection` no longer sends that query, but
+#: a startup parameter is right either way.)
 #:
 #: asyncpg introspects a type the first time a connection returns one it has not
 #: cached (`tenants.owner_ids` is the first `text[]` most connections see). That
@@ -63,6 +61,31 @@ _pool: asyncpg.Pool | None = None
 _CITUS_SETTING = "citus.override_table_visibility"
 
 
+class PooledConnection(asyncpg.Connection):
+    """A pool connection released without asyncpg's reset query.
+
+    asyncpg's default release sends `pg_advisory_unlock_all(); CLOSE ALL;
+    UNLISTEN *; RESET ALL` - one more round trip per *statement* here, because
+    `fetch`/`fetchrow`/`execute` each check a connection out on their own. Under
+    load that was 24,629 resets in a 5-minute run, each a network round trip
+    plus TLS work, for state Cookiebot never creates:
+
+    - no advisory locks (the migration lock lives on alembic's own connection);
+    - no server-side cursors (`conn.cursor()` is never used);
+    - no `LISTEN` (config invalidation uses Valkey pub/sub);
+    - no session `SET`s (GUCs are startup parameters, see `_server_settings`).
+
+    What still happens on release, from asyncpg itself rather than the query:
+    an open transaction is rolled back and listener callbacks are removed
+    (`Connection.reset` -> `_reset`). `qa/integration/test_pool_session_settings.py`
+    pins both. Code that starts using any of the four above must restore this
+    query - or release that state itself.
+    """
+
+    def get_reset_query(self) -> str:
+        return ""
+
+
 def _server_settings(settings: Settings, *, with_citus: bool) -> dict[str, str]:
     base = {"application_name": settings.service_name, "jit": "off"}
     return {**base, _CITUS_SETTING: "off"} if with_citus else base
@@ -90,6 +113,7 @@ async def init_pool(settings: Settings) -> asyncpg.Pool:
             max_size=settings.pg_pool_max,
             command_timeout=settings.pg_command_timeout,
             init=_init_connection,
+            connection_class=PooledConnection,
             server_settings=_server_settings(settings, with_citus=with_citus),
         )
 

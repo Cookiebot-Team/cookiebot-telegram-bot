@@ -29,8 +29,10 @@ left to check against our own cache anyway. See docs/contracts/admins.md.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from cb_core import cache, db, metrics
@@ -184,11 +186,24 @@ def _parse_admins(raw: list[Any]) -> tuple[tuple[Admin, ...], tuple[tuple[int, s
 
 _SELECT_PERSISTED = "SELECT user_id, role FROM group_admins WHERE group_id = $1 ORDER BY user_id"
 
-_DELETE_GROUP = "DELETE FROM group_admins WHERE group_id = $1"
+#: Removes only the admins that are no longer admins. Deleting the whole group
+#: and re-inserting raced: two writers for a group with no rows yet both deleted
+#: nothing, then both inserted the same keys, and every writer but the first
+#: failed on `group_admins_pkey` (measured under load, 2026-12-04).
+_DELETE_STALE = """
+DELETE FROM group_admins
+ WHERE group_id = $1 AND NOT (user_id = ANY($2::bigint[]))
+"""
 
-_INSERT_ADMIN = """
-INSERT INTO group_admins (group_id, user_id, role, anonymous)
-VALUES ($1, $2, $3, $4)
+#: Concurrent writers of the same set now converge: the second waits on the
+#: first's row lock and updates instead of failing. `synced_at` is a parameter,
+#: not `now()`: Citus refuses non-IMMUTABLE functions in the DO UPDATE SET of a
+#: distributed table.
+_UPSERT_ADMIN = """
+INSERT INTO group_admins (group_id, user_id, role, anonymous, synced_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (group_id, user_id) DO UPDATE
+   SET role = EXCLUDED.role, anonymous = EXCLUDED.anonymous, synced_at = EXCLUDED.synced_at
 """
 
 
@@ -217,19 +232,29 @@ async def _read_persisted(group_id: int) -> tuple[Admin, ...]:
 
 
 async def _persist(group_id: int, rows: tuple[tuple[int, str, bool], ...]) -> None:
-    """Replace this group's rows in one transaction — never accumulate stale ones.
+    """Make this group's rows equal `rows` in one transaction: stale admins are
+    deleted, current ones upserted, so concurrent writers converge instead of
+    colliding.
+
+    Rows are written in `user_id` order so two writers take their row locks in
+    the same order and cannot deadlock each other.
 
     Best effort: Telegram has already answered by the time this runs, so a
     database outage costs the durable copy (and the analytics view of it), not
     the admin check the caller is waiting on.
     """
+    ordered = sorted(rows)
+    synced_at = datetime.now(UTC)
     try:
         async with db.transaction() as conn:
-            await conn.execute(_DELETE_GROUP, group_id)
-            if rows:
+            await conn.execute(_DELETE_STALE, group_id, [user_id for user_id, _, _ in ordered])
+            if ordered:
                 await conn.executemany(
-                    _INSERT_ADMIN,
-                    [(group_id, user_id, role, is_anon) for user_id, role, is_anon in rows],
+                    _UPSERT_ADMIN,
+                    [
+                        (group_id, user_id, role, is_anon, synced_at)
+                        for user_id, role, is_anon in ordered
+                    ],
                 )
     except Exception as exc:  # noqa: BLE001 - see docstring; the fresh set is already resolved
         log.warning("admins.persist_failed", group_id=group_id, error=str(exc))
@@ -280,7 +305,32 @@ async def admins(bot: _BotLike, group_id: int) -> tuple[Admin, ...]:
         return cached
     metrics.cache_lookups_total.labels(cache=_CACHE, layer="l2", outcome="miss").inc()
 
-    return await refresh(bot, group_id)
+    return await _refresh_once(bot, group_id)
+
+
+#: One Telegram fetch per group at a time, per process. A burst of updates for a
+#: group nobody has resolved yet used to send one `getChatAdministrators` each
+#: and race to persist the answers; they now share the first one's result.
+_inflight: dict[int, asyncio.Task[tuple[Admin, ...]]] = {}
+
+
+async def _refresh_once(bot: _BotLike, group_id: int) -> tuple[Admin, ...]:
+    task = _inflight.get(group_id)
+    if task is None:
+
+        async def run() -> tuple[Admin, ...]:
+            try:
+                return await refresh(bot, group_id)
+            finally:
+                # Removed as soon as it settles: this shares a fetch, it does
+                # not cache one (the L1/L2 layers do that).
+                _inflight.pop(group_id, None)
+
+        task = asyncio.create_task(run())
+        _inflight[group_id] = task
+    # Shielded: a caller that is cancelled (a handler timing out) must not
+    # cancel the fetch the other waiters are sharing.
+    return await asyncio.shield(task)
 
 
 async def admin_ids(bot: _BotLike, group_id: int) -> frozenset[int]:

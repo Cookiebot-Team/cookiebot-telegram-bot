@@ -8,6 +8,7 @@ second refresh replaces them rather than piling up duplicates.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Coroutine, Iterator
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -127,6 +128,45 @@ class TestRefreshPersistence:
             )
         )
         assert [r["user_id"] for r in rows] == [second_admin.user_id]
+
+    def test_concurrent_persists_converge_without_errors(
+        self,
+        run: Callable[[Coroutine[Any, Any, Any]], Any],
+        world: World,
+        pg: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Several processes resolving the same new group at once used to
+        DELETE nothing, then INSERT the same keys - every writer but the first
+        failed on `group_admins_pkey` (`admins.persist_failed`, seen at 56
+        updates/s on 2026-12-04). Concurrent writers of the same set must all
+        succeed and leave exactly that set."""
+        owner = world.add_user()
+        deputy = world.add_user()
+        rows = ((owner.user_id, "creator", False), (deputy.user_id, "administrator", False))
+        failures: list[dict[str, Any]] = []
+        real_warning = admins_mod.log.warning
+
+        def record(event: str, **kw: Any) -> None:
+            if event == "admins.persist_failed":
+                failures.append(kw)
+            real_warning(event, **kw)
+
+        monkeypatch.setattr(admins_mod.log, "warning", record)
+
+        async def together() -> None:
+            await asyncio.gather(*(admins_mod._persist(world.group_id, rows) for _ in range(8)))  # noqa: SLF001 - the persistence step is what races
+
+        run(together())
+
+        assert failures == []
+        got = run(
+            pg.fetch("SELECT user_id, role FROM group_admins WHERE group_id = $1", world.group_id)
+        )
+        assert {r["user_id"]: r["role"] for r in got} == {
+            owner.user_id: "creator",
+            deputy.user_id: "administrator",
+        }
 
     def test_read_filters_on_group_id(
         self, run: Callable[[Coroutine[Any, Any, Any]], Any], world: World, pg: ModuleType
